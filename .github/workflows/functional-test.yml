@@ -1,5 +1,5 @@
 
-name: Inuforma Functional Testing
+name: Inuforma Functional Testing V3
 
 on:
   push:
@@ -30,24 +30,38 @@ jobs:
           python3 -m http.server 8080 > server.log 2>&1 &
           sleep 3
 
-      - name: Functional Testing
+      - name: Functional Testing V3
         run: |
           mkdir -p test-results
+
           node <<'JS'
           const { chromium } = require('playwright');
           const fs = require('fs');
 
           (async () => {
-            const browser = await chromium.launch();
-            const page = await browser.newPage({
-              viewport: {width: 1440, height: 900}
+            const browser = await chromium.launch({
+              headless: true
             });
 
+            const page = await browser.newPage({
+              viewport: {
+                width: 1440,
+                height: 900
+              }
+            });
+
+            page.setDefaultTimeout(10000);
+
+            const URL = 'http://localhost:8080/index.html';
             const results = [];
             const errors = [];
             const requests = [];
 
-            page.on('pageerror', e => errors.push(e.message));
+            page.on('pageerror', e => {
+              errors.push(e.message);
+              console.log('JS ERROR:', e.message);
+            });
+
             page.on('requestfailed', r => {
               requests.push({
                 url: r.url(),
@@ -58,48 +72,102 @@ jobs:
             async function test(name, fn) {
               try {
                 await fn();
-                results.push({name, status:'PASS'});
-                console.log('PASS:', name);
-              } catch(e) {
+
                 results.push({
-                  name, status:'FAIL', error:e.message
+                  name,
+                  status: 'PASS'
                 });
+
+                console.log('PASS:', name);
+
+              } catch (e) {
+                results.push({
+                  name,
+                  status: 'FAIL',
+                  error: e.message
+                });
+
                 console.log('FAIL:', name, e.message);
+
+                const filename = name.replace(
+                  /[^a-zA-Z0-9_-]/g, '-'
+                );
+
+                await page.screenshot({
+                  path: 'test-results/FAIL-' + filename + '.png',
+                  fullPage: true
+                }).catch(() => {});
               }
             }
 
-            try {
-              await test('Application startup', async () => {
-                const r = await page.goto(
-                  'http://localhost:8080/index.html'
-                );
-                if (!r.ok()) throw Error('HTTP ' + r.status());
-                await page.waitForFunction(
-                  () => typeof view5 === 'function'
-                );
-                await page.waitForTimeout(2000);
+            async function openApp() {
+              const response = await page.goto(URL, {
+                waitUntil: 'domcontentloaded'
               });
+
+              if (!response || !response.ok()) {
+                throw new Error('Application HTTP error');
+              }
+
+              await page.waitForFunction(
+                () => typeof view5 === 'function'
+              );
+
+              await page.waitForTimeout(1500);
+            }
+
+            async function openProjects() {
+              await openApp();
+
+              await page.evaluate(() => {
+                view5('projects');
+              });
+
+              await page.locator(
+                '#drop5 input[type=file]'
+              ).waitFor({
+                state: 'attached'
+              });
+            }
+
+            try {
+
+              // 1. APPLICATION STARTUP
+
+              await test('Application startup', async () => {
+                await openApp();
+
+                console.log('TITLE:', await page.title());
+
+                await page.screenshot({
+                  path: 'test-results/dashboard.png',
+                  fullPage: true
+                });
+              });
+
+              // 2. LIBRARY TESTING
 
               await test('Fabric.js', async () => {
                 await page.waitForFunction(
-                  () => typeof fabric !== 'undefined',
-                  null, {timeout:10000}
+                  () => typeof fabric !== 'undefined'
                 );
               });
 
               await test('PDF.js', async () => {
                 await page.waitForFunction(
-                  () => typeof pdfjsLib !== 'undefined',
-                  null, {timeout:10000}
+                  () => typeof pdfjsLib !== 'undefined'
                 );
               });
 
               await test('Excel library', async () => {
                 await page.waitForFunction(
-                  () => typeof XLSX !== 'undefined',
-                  null, {timeout:10000}
+                  () => typeof XLSX !== 'undefined'
                 );
               });
+
+              // 3. NAVIGATION TESTING
+
+              await openApp();
 
               const menus = await page.locator(
                 '#side5 button[data-page]'
@@ -107,103 +175,256 @@ jobs:
                 els => els.map(e => e.dataset.page)
               );
 
+              console.log('MENUS:', menus);
+
+              if (!menus.length) {
+                results.push({
+                  name: 'Navigation discovery',
+                  status: 'FAIL',
+                  error: 'No navigation menus found'
+                });
+              }
+
               for (const menu of menus) {
-                 const sidebar = page.locator('#side5 button[data-page="dashboard"]');
-  if (!(await sidebar.isVisible())) {
-    await page.getByRole('button', {
-      name: '← Workspace',
-      exact: true
-    }).first().click();
-    await sidebar.waitFor({state:'visible'});
-  }
+
+                await test(
+                  'Navigation: ' + menu,
+                  async () => {
+
+                    // Reset halaman setiap menu
+                    await openApp();
+
+                    const button = page.locator(
+                      '#side5 button[data-page="' +
+                      menu + '"]'
+                    );
+
+                    await button.waitFor({
+                      state: 'visible',
+                      timeout: 10000
+                    });
+
+                    await button.click();
+
+                    await page.waitForTimeout(1000);
+
+                    await page.screenshot({
+                      path:
+                        'test-results/menu-' +
+                        menu + '.png',
+                      fullPage: true
+                    });
+
+                  }
+                );
+              }
+
+              // 4. JSON PROJECT UPLOAD
 
               await test('Upload JSON project', async () => {
-                await page.evaluate(() => view5('projects'));
+
+                await openProjects();
 
                 const project = {
-                  mmw:85.6, mmh:54, side:'front',
-                  sides:{
-                    front:{objects:[],background:'white'},
-                    back:{objects:[],background:'white'}
+                  mmw: 85.6,
+                  mmh: 54,
+                  side: 'front',
+                  sides: {
+                    front: {
+                      objects: [],
+                      background: 'white'
+                    },
+                    back: {
+                      objects: [],
+                      background: 'white'
+                    }
                   }
                 };
 
-                await page.locator('#drop5 input[type=file]')
-                  .setInputFiles({
-                    name:'TEST-PROJECT.json',
-                    mimeType:'application/json',
-                    buffer:Buffer.from(JSON.stringify(project))
-                  });
+                await page.locator(
+                  '#drop5 input[type=file]'
+                ).setInputFiles({
+                  name: 'TEST-PROJECT.json',
+                  mimeType: 'application/json',
+                  buffer: Buffer.from(
+                    JSON.stringify(project)
+                  )
+                });
 
                 await page.getByText(
-                  'TEST-PROJECT.json', {exact:true}
-                ).first().waitFor({timeout:10000});
+                  'TEST-PROJECT.json',
+                  { exact: true }
+                ).first().waitFor({
+                  timeout: 15000
+                });
+
+                await page.screenshot({
+                  path: 'test-results/upload-json.png',
+                  fullPage: true
+                });
+
               });
 
+              // 5. PNG IMAGE UPLOAD
+
               await test('Upload PNG image', async () => {
-                await page.evaluate(() => view5('projects'));
+
+                await openProjects();
 
                 const data = await page.evaluate(() => {
                   const c = document.createElement('canvas');
+
                   c.width = 856;
                   c.height = 540;
+
                   const ctx = c.getContext('2d');
+
                   ctx.fillStyle = '#7c3aed';
-                  ctx.fillRect(0,0,856,540);
-                  return c.toDataURL().split(',')[1];
+                  ctx.fillRect(0, 0, 856, 540);
+
+                  ctx.fillStyle = '#ffffff';
+                  ctx.font = 'bold 50px Arial';
+                  ctx.fillText('INUFORMA TEST', 80, 280);
+
+                  return c.toDataURL('image/png')
+                    .split(',')[1];
                 });
 
-                await page.locator('#drop5 input[type=file]')
-                  .setInputFiles({
-                    name:'TEST-IMAGE.png',
-                    mimeType:'image/png',
-                    buffer:Buffer.from(data,'base64')
-                  });
+                await page.locator(
+                  '#drop5 input[type=file]'
+                ).setInputFiles({
+                  name: 'TEST-IMAGE.png',
+                  mimeType: 'image/png',
+                  buffer: Buffer.from(data, 'base64')
+                });
 
                 await page.getByText(
-                  'TEST-IMAGE.png', {exact:true}
-                ).first().waitFor({timeout:10000});
+                  'TEST-IMAGE.png',
+                  { exact: true }
+                ).first().waitFor({
+                  timeout: 15000
+                });
+
+                await page.screenshot({
+                  path: 'test-results/upload-png.png',
+                  fullPage: true
+                });
+
               });
+
+              // 6. PROJECT PERSISTENCE
 
               await test('Project persistence', async () => {
-                await page.reload();
-                await page.waitForFunction(
-                  () => typeof view5 === 'function'
-                );
-                await page.waitForTimeout(1500);
-                await page.evaluate(() => view5('projects'));
+
+                await openProjects();
+
                 await page.getByText(
-                  'TEST-PROJECT.json', {exact:true}
-                ).first().waitFor({timeout:10000});
+                  'TEST-PROJECT.json',
+                  { exact: true }
+                ).first().waitFor({
+                  timeout: 10000
+                });
+
+                await page.getByText(
+                  'TEST-IMAGE.png',
+                  { exact: true }
+                ).first().waitFor({
+                  timeout: 10000
+                });
+
+                await page.screenshot({
+                  path: 'test-results/persistence.png',
+                  fullPage: true
+                });
+
               });
 
-              await page.screenshot({
-                path:'test-results/final.png',
-                fullPage:true
+              // 7. MOBILE SCREENSHOT
+
+              await test('Mobile rendering', async () => {
+
+                await page.setViewportSize({
+                  width: 390,
+                  height: 844
+                });
+
+                await openApp();
+
+                await page.screenshot({
+                  path: 'test-results/mobile.png',
+                  fullPage: true
+                });
+
+                await page.setViewportSize({
+                  width: 1440,
+                  height: 900
+                });
+
+              });
+
+            } catch (e) {
+
+              results.push({
+                name: 'Unexpected test failure',
+                status: 'FAIL',
+                error: e.message
               });
 
             } finally {
+
+              const passed = results.filter(
+                r => r.status === 'PASS'
+              ).length;
+
+              const failed = results.filter(
+                r => r.status === 'FAIL'
+              ).length;
+
+              const report = {
+                version: 'Functional Testing V3',
+                timestamp: new Date().toISOString(),
+                total: results.length,
+                passed,
+                failed,
+                results,
+                errors,
+                requests
+              };
+
               fs.writeFileSync(
                 'test-results/report.json',
-                JSON.stringify({results,errors,requests},null,2)
+                JSON.stringify(report, null, 2)
               );
-              await browser.close();
-            }
 
-            if (results.some(r => r.status === 'FAIL')
-                || errors.length) process.exitCode = 1;
+              console.log('======================');
+              console.log('TOTAL:', results.length);
+              console.log('PASS:', passed);
+              console.log('FAIL:', failed);
+              console.log('JS ERRORS:', errors.length);
+              console.log('REQUEST FAILED:', requests.length);
+              console.log('======================');
+
+              await browser.close();
+
+              if (failed > 0 || errors.length > 0) {
+                process.exitCode = 1;
+              }
+
+            }
 
           })().catch(e => {
             console.error(e);
             process.exitCode = 1;
           });
+
           JS
 
-      - name: Upload Results
+      - name: Upload Test Results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Inuforma-Functional-Results
+          name: Inuforma-Functional-Results-V3
           path: |
             test-results/
             server.log
+          retention-days: 7
