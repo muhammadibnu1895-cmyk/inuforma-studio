@@ -1,5 +1,5 @@
 
-name: Inuforma Functional Testing V3
+name: Inuforma Deep Functional Testing V4
 
 on:
   push:
@@ -9,9 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  functional-test:
+  deep-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
           python3 -m http.server 8080 > server.log 2>&1 &
           sleep 3
 
-      - name: Functional Testing V3
+      - name: Deep Functional Testing
         run: |
           mkdir -p test-results
 
@@ -43,14 +43,13 @@ jobs:
               headless: true
             });
 
-            const page = await browser.newPage({
-              viewport: {
-                width: 1440,
-                height: 900
-              }
+            const context = await browser.newContext({
+              viewport: {width:1440,height:900},
+              acceptDownloads:true
             });
 
-            page.setDefaultTimeout(10000);
+            const page = await context.newPage();
+            page.setDefaultTimeout(15000);
 
             const URL = 'http://localhost:8080/index.html';
             const results = [];
@@ -59,331 +58,606 @@ jobs:
 
             page.on('pageerror', e => {
               errors.push(e.message);
-              console.log('JS ERROR:', e.message);
             });
 
             page.on('requestfailed', r => {
               requests.push({
-                url: r.url(),
-                error: r.failure()?.errorText
+                url:r.url(),
+                error:r.failure()?.errorText
               });
             });
 
             async function test(name, fn) {
+              const filename = name.replace(
+                /[^a-zA-Z0-9_-]/g,'-'
+              );
+
               try {
                 await fn();
 
                 results.push({
                   name,
-                  status: 'PASS'
+                  status:'PASS'
                 });
 
-                console.log('PASS:', name);
+                console.log('PASS:',name);
 
-              } catch (e) {
+              } catch(e) {
                 results.push({
                   name,
-                  status: 'FAIL',
-                  error: e.message
+                  status:'FAIL',
+                  error:e.message
                 });
 
-                console.log('FAIL:', name, e.message);
-
-                const filename = name.replace(
-                  /[^a-zA-Z0-9_-]/g, '-'
-                );
+                console.log('FAIL:',name,e.message);
 
                 await page.screenshot({
-                  path: 'test-results/FAIL-' + filename + '.png',
-                  fullPage: true
-                }).catch(() => {});
+                  path:'test-results/FAIL-'+filename+'.png',
+                  fullPage:true
+                }).catch(()=>{});
               }
             }
 
             async function openApp() {
-              const response = await page.goto(URL, {
-                waitUntil: 'domcontentloaded'
+              const r = await page.goto(URL,{
+                waitUntil:'domcontentloaded'
               });
 
-              if (!response || !response.ok()) {
-                throw new Error('Application HTTP error');
+              if (!r || !r.ok()) {
+                throw Error('HTTP startup failed');
               }
 
               await page.waitForFunction(
-                () => typeof view5 === 'function'
+                ()=>typeof view5==='function'
               );
 
-              await page.waitForTimeout(1500);
+              await page.waitForTimeout(1000);
             }
 
-            async function openProjects() {
+            async function openMenu(menu) {
               await openApp();
 
-              await page.evaluate(() => {
-                view5('projects');
-              });
+              await page.locator(
+                '#side5 button[data-page="'+menu+'"]'
+              ).click();
+
+              await page.waitForTimeout(500);
+            }
+
+            async function projects() {
+              await openMenu('projects');
 
               await page.locator(
                 '#drop5 input[type=file]'
-              ).waitFor({
-                state: 'attached'
+              ).waitFor({state:'attached'});
+            }
+
+            async function screenshot(name) {
+              await page.screenshot({
+                path:'test-results/'+name+'.png',
+                fullPage:true
               });
             }
 
+            function card(name) {
+              return page.locator('.tile5').filter({
+                has:page.getByText(name,{exact:true})
+              }).first();
+            }
+
+            async function upload(name,mime,buffer) {
+              await page.locator(
+                '#drop5 input[type=file]'
+              ).setInputFiles({
+                name,
+                mimeType:mime,
+                buffer
+              });
+            }
+
+            async function checkProject(name) {
+              await page.getByText(
+                name,{exact:true}
+              ).first().waitFor({
+                state:'visible',
+                timeout:15000
+              });
+            }
+
+            async function imageBuffer(type) {
+              const data = await page.evaluate(type=>{
+                const cv=document.createElement('canvas');
+                cv.width=856;
+                cv.height=540;
+
+                const ctx=cv.getContext('2d');
+                ctx.fillStyle='#7c3aed';
+                ctx.fillRect(0,0,856,540);
+
+                ctx.fillStyle='#ffffff';
+                ctx.font='bold 45px Arial';
+                ctx.fillText('INUFORMA TEST',60,280);
+
+                return cv.toDataURL(type).split(',')[1];
+              },type);
+
+              return Buffer.from(data,'base64');
+            }
+
+            const dummyProject = {
+              mmw:85.6,
+              mmh:54,
+              side:'front',
+              sides:{
+                front:{
+                  objects:[],
+                  background:'white'
+                },
+                back:{
+                  objects:[],
+                  background:'white'
+                }
+              }
+            };
+
             try {
 
-              // 1. APPLICATION STARTUP
-
-              await test('Application startup', async () => {
+              await test('Application startup',async()=>{
                 await openApp();
+                await screenshot('dashboard');
+              });
 
-                console.log('TITLE:', await page.title());
-
-                await page.screenshot({
-                  path: 'test-results/dashboard.png',
-                  fullPage: true
+              for (const lib of [
+                'fabric','pdfjsLib','XLSX'
+              ]) {
+                await test('Library '+lib,async()=>{
+                  await page.waitForFunction(
+                    name=>typeof window[name]!=='undefined',
+                    lib
+                  );
                 });
-              });
-
-              // 2. LIBRARY TESTING
-
-              await test('Fabric.js', async () => {
-                await page.waitForFunction(
-                  () => typeof fabric !== 'undefined'
-                );
-              });
-
-              await test('PDF.js', async () => {
-                await page.waitForFunction(
-                  () => typeof pdfjsLib !== 'undefined'
-                );
-              });
-
-              await test('Excel library', async () => {
-                await page.waitForFunction(
-                  () => typeof XLSX !== 'undefined'
-                );
-              });
-
-              // 3. NAVIGATION TESTING
+              }
 
               await openApp();
 
-              const menus = await page.locator(
+              const menus=await page.locator(
                 '#side5 button[data-page]'
               ).evaluateAll(
-                els => els.map(e => e.dataset.page)
+                els=>els.map(e=>e.dataset.page)
               );
 
-              console.log('MENUS:', menus);
-
               if (!menus.length) {
-                results.push({
-                  name: 'Navigation discovery',
-                  status: 'FAIL',
-                  error: 'No navigation menus found'
-                });
+                throw Error('Navigation menus not found');
               }
 
               for (const menu of menus) {
-
-                await test(
-                  'Navigation: ' + menu,
-                  async () => {
-
-                    // Reset halaman setiap menu
-                    await openApp();
-
-                    const button = page.locator(
-                      '#side5 button[data-page="' +
-                      menu + '"]'
-                    );
-
-                    await button.waitFor({
-                      state: 'visible',
-                      timeout: 10000
-                    });
-
-                    await button.click();
-
-                    await page.waitForTimeout(1000);
-
-                    await page.screenshot({
-                      path:
-                        'test-results/menu-' +
-                        menu + '.png',
-                      fullPage: true
-                    });
-
-                  }
-                );
+                await test('Navigation '+menu,async()=>{
+                  await openMenu(menu);
+                  await screenshot('menu-'+menu);
+                });
               }
 
-              // 4. JSON PROJECT UPLOAD
+              // TEST FILE CHOOSER
 
-              await test('Upload JSON project', async () => {
+              await test('Upload button file chooser',async()=>{
+                await projects();
 
-                await openProjects();
-
-                const project = {
-                  mmw: 85.6,
-                  mmh: 54,
-                  side: 'front',
-                  sides: {
-                    front: {
-                      objects: [],
-                      background: 'white'
-                    },
-                    back: {
-                      objects: [],
-                      background: 'white'
-                    }
-                  }
-                };
+                const chooserPromise=page.waitForEvent(
+                  'filechooser'
+                );
 
                 await page.locator(
                   '#drop5 input[type=file]'
-                ).setInputFiles({
-                  name: 'TEST-PROJECT.json',
-                  mimeType: 'application/json',
-                  buffer: Buffer.from(
-                    JSON.stringify(project)
+                ).click();
+
+                const chooser=await chooserPromise;
+
+                await chooser.setFiles({
+                  name:'V4-PROJECT.json',
+                  mimeType:'application/json',
+                  buffer:Buffer.from(
+                    JSON.stringify(dummyProject)
                   )
                 });
 
-                await page.getByText(
-                  'TEST-PROJECT.json',
-                  { exact: true }
-                ).first().waitFor({
-                  timeout: 15000
-                });
-
-                await page.screenshot({
-                  path: 'test-results/upload-json.png',
-                  fullPage: true
-                });
-
+                await checkProject('V4-PROJECT.json');
+                await screenshot('upload-button');
               });
 
-              // 5. PNG IMAGE UPLOAD
+              // TEST IMAGE FORMATS
 
-              await test('Upload PNG image', async () => {
+              for (const [ext,mime] of [
+                ['png','image/png'],
+                ['jpg','image/jpeg'],
+                ['webp','image/webp']
+              ]) {
+                await test('Import '+ext,async()=>{
+                  await projects();
 
-                await openProjects();
+                  const name='V4-IMAGE.'+ext;
 
-                const data = await page.evaluate(() => {
-                  const c = document.createElement('canvas');
+                  await upload(
+                    name,mime,await imageBuffer(mime)
+                  );
 
-                  c.width = 856;
-                  c.height = 540;
+                  await checkProject(name);
+                  await screenshot('import-'+ext);
+                });
+              }
 
-                  const ctx = c.getContext('2d');
+              // TEST SVG
 
-                  ctx.fillStyle = '#7c3aed';
-                  ctx.fillRect(0, 0, 856, 540);
+              await test('Import SVG',async()=>{
+                await projects();
 
-                  ctx.fillStyle = '#ffffff';
-                  ctx.font = 'bold 50px Arial';
-                  ctx.fillText('INUFORMA TEST', 80, 280);
+                const svg=
+                  '<svg xmlns="http://www.w3.org/2000/svg" '+
+                  'width="856" height="540">'+
+                  '<rect width="856" height="540" '+
+                  'fill="#7c3aed"/>'+
+                  '<text x="50" y="250" fill="white" '+
+                  'font-size="48">INUFORMA TEST</text>'+
+                  '</svg>';
 
-                  return c.toDataURL('image/png')
-                    .split(',')[1];
+                await upload(
+                  'V4-IMAGE.svg',
+                  'image/svg+xml',
+                  Buffer.from(svg)
+                );
+
+                await checkProject('V4-IMAGE.svg');
+                await screenshot('import-svg');
+              });
+
+              // TEST PDF IMPORT
+
+              await test('Import PDF',async()=>{
+                await projects();
+
+                const pdf=await context.newPage();
+
+                await pdf.setContent(
+                  '<h1>INUFORMA PDF TEST</h1>'
+                );
+
+                const buffer=await pdf.pdf({
+                  format:'A4'
+                });
+
+                await pdf.close();
+
+                await upload(
+                  'V4-DOCUMENT.pdf',
+                  'application/pdf',
+                  buffer
+                );
+
+                const dialog=page.locator('dialog[open]');
+
+                await dialog.locator('input').fill('1');
+                await dialog.locator(
+                  'button[type=submit]'
+                ).click();
+
+                await checkProject('V4-DOCUMENT.pdf');
+                await screenshot('import-pdf');
+              });
+
+              // TEST DRAG AND DROP
+
+              await test('Drag and drop JSON',async()=>{
+                await projects();
+
+                const dt=await page.evaluateHandle(data=>{
+                  const transfer=new DataTransfer();
+
+                  transfer.items.add(
+                    new File(
+                      [JSON.stringify(data)],
+                      'V4-DROP.json',
+                      {type:'application/json'}
+                    )
+                  );
+
+                  return transfer;
+                },dummyProject);
+
+                try {
+                  await page.locator('#drop5')
+                    .dispatchEvent('dragover',{
+                      dataTransfer:dt
+                    });
+
+                  await page.locator('#drop5')
+                    .dispatchEvent('drop',{
+                      dataTransfer:dt
+                    });
+
+                  await checkProject('V4-DROP.json');
+                  await screenshot('drag-drop');
+
+                } finally {
+                  await dt.dispose();
+                }
+              });
+
+              // TEST RENAME
+
+              await test('Rename project',async()=>{
+                await projects();
+
+                await card('V4-PROJECT.json')
+                  .getByRole('button',{
+                    name:'Rename',exact:true
+                  }).click();
+
+                const dialog=page.locator('dialog[open]');
+
+                await dialog.locator('input')
+                  .fill('V4-RENAMED');
+
+                await dialog.locator(
+                  'button[type=submit]'
+                ).click();
+
+                await checkProject('V4-RENAMED');
+                await screenshot('rename');
+              });
+
+              // TEST DUPLICATE
+
+              await test('Duplicate project',async()=>{
+                await projects();
+
+                await card('V4-RENAMED')
+                  .getByRole('button',{
+                    name:'Salin',exact:true
+                  }).click();
+
+                await checkProject(
+                  'V4-RENAMED (salinan)'
+                );
+
+                await screenshot('duplicate');
+              });
+
+              // TEST OPEN PROJECT
+
+              await test('Open project in editor',async()=>{
+                await projects();
+
+                await card('V4-IMAGE.png')
+                  .getByRole('button',{
+                    name:'Buka',exact:true
+                  }).click();
+
+                await page.locator('#editor5')
+                  .waitFor({state:'visible'});
+
+                await page.waitForFunction(
+                  ()=>c.getObjects().some(
+                    o=>o.type==='image'
+                  )
+                );
+
+                await screenshot('open-project');
+              });
+
+              // TEST EDITOR TEXT
+
+              await test('Editor add text',async()=>{
+                await openMenu('editor');
+
+                const before=await page.evaluate(
+                  ()=>c.getObjects().length
+                );
+
+                await page.evaluate(()=>addText());
+
+                await page.waitForFunction(
+                  n=>c.getObjects().length===n+1,
+                  before
+                );
+
+                await screenshot('editor-text');
+              });
+
+              // TEST EDITOR SHAPE
+
+              await test('Editor add shape',async()=>{
+                await openMenu('editor');
+
+                const before=await page.evaluate(
+                  ()=>c.getObjects().length
+                );
+
+                await page.evaluate(()=>shape('rect'));
+
+                await page.waitForFunction(
+                  n=>c.getObjects().length===n+1,
+                  before
+                );
+
+                await screenshot('editor-shape');
+              });
+
+              // TEST UNDO REDO
+
+              await test('Editor undo redo',async()=>{
+                await openMenu('editor');
+
+                const before=await page.evaluate(
+                  ()=>c.getObjects().length
+                );
+
+                await page.evaluate(()=>addText());
+
+                await page.waitForFunction(
+                  n=>c.getObjects().length===n+1,
+                  before
+                );
+
+                await page.evaluate(()=>undo());
+
+                await page.waitForFunction(
+                  n=>c.getObjects().length===n,
+                  before
+                );
+
+                await page.evaluate(()=>redo());
+
+                await page.waitForFunction(
+                  n=>c.getObjects().length===n+1,
+                  before
+                );
+              });
+
+              // TEST ROTATION
+
+              await test('Editor rotation',async()=>{
+                await openMenu('editor');
+
+                await page.evaluate(()=>{
+                  shape('rect');
+                  set('angle',45);
+                });
+
+                await page.waitForFunction(
+                  ()=>c.getActiveObject()?.angle===45
+                );
+              });
+
+              // TEST EXCEL IMPORT
+
+              await test('Excel employee import',async()=>{
+                await openMenu('people');
+
+                const data=await page.evaluate(()=>{
+                  const wb=XLSX.utils.book_new();
+
+                  const ws=XLSX.utils.json_to_sheet([{
+                    nomor:'TEST-001',
+                    nama:'INUFORMA DUMMY',
+                    jabatan:'Designer',
+                    perusahaan:'Inuforma Test',
+                    status:'Aktif'
+                  }]);
+
+                  XLSX.utils.book_append_sheet(
+                    wb,ws,'Karyawan'
+                  );
+
+                  return XLSX.write(wb,{
+                    bookType:'xlsx',
+                    type:'base64'
+                  });
                 });
 
                 await page.locator(
-                  '#drop5 input[type=file]'
-                ).setInputFiles({
-                  name: 'TEST-IMAGE.png',
-                  mimeType: 'image/png',
-                  buffer: Buffer.from(data, 'base64')
+                  'input[type=file][accept*=".xlsx"]'
+                ).first().setInputFiles({
+                  name:'V4-EMPLOYEES.xlsx',
+                  mimeType:
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                  buffer:Buffer.from(data,'base64')
                 });
 
                 await page.getByText(
-                  'TEST-IMAGE.png',
-                  { exact: true }
-                ).first().waitFor({
-                  timeout: 15000
-                });
+                  'INUFORMA DUMMY',{exact:true}
+                ).first().waitFor();
 
-                await page.screenshot({
-                  path: 'test-results/upload-png.png',
-                  fullPage: true
-                });
-
+                await screenshot('excel-import');
               });
 
-              // 6. PROJECT PERSISTENCE
+              // TEST DELETE AND RESTORE
 
-              await test('Project persistence', async () => {
+              await test('Delete project to recycle bin',async()=>{
+                await projects();
 
-                await openProjects();
+                await card('V4-RENAMED')
+                  .getByRole('button',{
+                    name:'Hapus',exact:true
+                  }).click();
+
+                await page.locator('dialog[open]')
+                  .locator('button[type=submit]')
+                  .click();
 
                 await page.getByText(
-                  'TEST-PROJECT.json',
-                  { exact: true }
-                ).first().waitFor({
-                  timeout: 10000
-                });
+                  'V4-RENAMED',{exact:true}
+                ).waitFor({state:'hidden'});
 
-                await page.getByText(
-                  'TEST-IMAGE.png',
-                  { exact: true }
-                ).first().waitFor({
-                  timeout: 10000
-                });
+                await openMenu('trash');
 
-                await page.screenshot({
-                  path: 'test-results/persistence.png',
-                  fullPage: true
-                });
-
+                await checkProject('V4-RENAMED');
+                await screenshot('recycle-bin');
               });
 
-              // 7. MOBILE SCREENSHOT
+              await test('Restore deleted project',async()=>{
+                await openMenu('trash');
 
-              await test('Mobile rendering', async () => {
+                await card('V4-RENAMED')
+                  .getByRole('button',{
+                    name:/Pulihkan|Restore/i
+                  }).click();
 
+                await projects();
+
+                await checkProject('V4-RENAMED');
+                await screenshot('restored-project');
+              });
+
+              // TEST PERSISTENCE
+
+              await test('Project persistence after reload',async()=>{
+                await projects();
+
+                await checkProject('V4-RENAMED');
+                await checkProject('V4-IMAGE.png');
+                await checkProject('V4-IMAGE.jpg');
+
+                await screenshot('persistence');
+              });
+
+              // MOBILE
+
+              await test('Mobile rendering',async()=>{
                 await page.setViewportSize({
-                  width: 390,
-                  height: 844
+                  width:390,
+                  height:844
                 });
 
                 await openApp();
-
-                await page.screenshot({
-                  path: 'test-results/mobile.png',
-                  fullPage: true
-                });
+                await screenshot('mobile');
 
                 await page.setViewportSize({
-                  width: 1440,
-                  height: 900
+                  width:1440,
+                  height:900
                 });
-
               });
 
-            } catch (e) {
-
+            } catch(e) {
               results.push({
-                name: 'Unexpected test failure',
-                status: 'FAIL',
-                error: e.message
+                name:'Unexpected failure',
+                status:'FAIL',
+                error:e.message
               });
 
             } finally {
 
-              const passed = results.filter(
-                r => r.status === 'PASS'
+              const passed=results.filter(
+                r=>r.status==='PASS'
               ).length;
 
-              const failed = results.filter(
-                r => r.status === 'FAIL'
+              const failed=results.filter(
+                r=>r.status==='FAIL'
               ).length;
 
-              const report = {
-                version: 'Functional Testing V3',
-                timestamp: new Date().toISOString(),
-                total: results.length,
+              const report={
+                version:'Deep Functional Testing V4',
+                commit:process.env.GITHUB_SHA,
+                timestamp:new Date().toISOString(),
+                total:results.length,
                 passed,
                 failed,
                 results,
@@ -393,37 +667,35 @@ jobs:
 
               fs.writeFileSync(
                 'test-results/report.json',
-                JSON.stringify(report, null, 2)
+                JSON.stringify(report,null,2)
               );
 
               console.log('======================');
-              console.log('TOTAL:', results.length);
-              console.log('PASS:', passed);
-              console.log('FAIL:', failed);
-              console.log('JS ERRORS:', errors.length);
-              console.log('REQUEST FAILED:', requests.length);
+              console.log('TOTAL:',results.length);
+              console.log('PASS:',passed);
+              console.log('FAIL:',failed);
+              console.log('JS ERRORS:',errors.length);
+              console.log('REQUEST FAILED:',requests.length);
               console.log('======================');
 
               await browser.close();
 
-              if (failed > 0 || errors.length > 0) {
-                process.exitCode = 1;
+              if(failed||errors.length){
+                process.exitCode=1;
               }
-
             }
 
-          })().catch(e => {
+          })().catch(e=>{
             console.error(e);
-            process.exitCode = 1;
+            process.exitCode=1;
           });
-
           JS
 
       - name: Upload Test Results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Inuforma-Functional-Results-V3
+          name: Inuforma-Deep-Results-V4
           path: |
             test-results/
             server.log
