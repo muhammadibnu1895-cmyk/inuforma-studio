@@ -601,7 +601,17 @@ jobs:
                     name:/Pulihkan|Restore/i
                   }).click();
 
-                await projects();
+                // Wait for the committed restore to remove the trash card.
+                await card('V4-RENAMED').waitFor({
+                  state:'hidden',
+                  timeout:15000
+                });
+
+                // Check restored project before reloading.
+                await page.locator(
+                  '#side5 button[data-page="projects"]'
+                ).click();
+                await checkProject('V4-RENAMED');
 
                 await checkProject('V4-RENAMED');
                 await screenshot('restored-project');
