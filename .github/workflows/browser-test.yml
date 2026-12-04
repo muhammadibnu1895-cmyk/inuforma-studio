@@ -1,0 +1,83 @@
+
+name: Inuforma Browser Testing
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  browser-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Playwright
+        run: |
+          npm install playwright
+          npx playwright install --with-deps chromium
+
+      - name: Start Web Server
+        run: |
+          python3 -m http.server 8080 > server.log 2>&1 &
+          sleep 3
+
+      - name: Test Inuforma Studio
+        run: |
+          mkdir -p test-results
+          node <<'JS'
+          const { chromium } = require('playwright');
+          (async () => {
+            const browser = await chromium.launch();
+            const page = await browser.newPage({
+              viewport: { width: 1440, height: 900 }
+            });
+            const errors = [];
+            page.on('pageerror', e => errors.push(e.message));
+            page.on('requestfailed', r =>
+              console.log('REQUEST FAILED:', r.url()));
+            try {
+              const response = await page.goto(
+                'http://localhost:8080/index.html',
+                { waitUntil: 'domcontentloaded' }
+              );
+              await page.waitForTimeout(5000);
+              console.log('HTTP:', response.status());
+              console.log('TITLE:', await page.title());
+              console.log('BUTTONS:', await page.locator('button').allTextContents());
+              await page.screenshot({
+                path: 'test-results/desktop.png',
+                fullPage: true
+              });
+              await page.setViewportSize({
+                width: 390, height: 844
+              });
+              await page.screenshot({
+                path: 'test-results/mobile.png',
+                fullPage: true
+              });
+              console.log('JS ERRORS:', errors);
+              if (!response.ok() || errors.length)
+                process.exitCode = 1;
+            } finally {
+              await browser.close();
+            }
+          })().catch(e => {
+            console.error(e);
+            process.exitCode = 1;
+          });
+          JS
+
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Inuforma-Test-Results
+          path: |
+            test-results/
+            server.log
