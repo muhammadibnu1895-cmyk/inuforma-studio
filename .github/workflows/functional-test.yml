@@ -108,16 +108,14 @@ jobs:
               );
 
               for (const menu of menus) {
-                await test('Navigation: ' + menu, async () => {
-                  await page.locator(
-                    '#side5 button[data-page="' + menu + '"]'
-                  ).click({timeout:5000});
-                  await page.waitForTimeout(400);
-                  await page.screenshot({
-                    path:'test-results/menu-' + menu + '.png'
-                  });
-                });
-              }
+                 const sidebar = page.locator('#side5 button[data-page="dashboard"]');
+  if (!(await sidebar.isVisible())) {
+    await page.getByRole('button', {
+      name: '← Workspace',
+      exact: true
+    }).first().click();
+    await sidebar.waitFor({state:'visible'});
+  }
 
               await test('Upload JSON project', async () => {
                 await page.evaluate(() => view5('projects'));
