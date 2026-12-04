@@ -630,36 +630,36 @@ jobs:
               });
 
               await test('V8 precision grouping and alignment',async()=>{
-      await openMenu('editor');
-      await page.waitForFunction(()=>typeof c!=='undefined' && c && !busy && document.querySelector('#v8panel'));
-      await page.evaluate(()=>{c.clear();add(new fabric.Rect({left:20,top:20,width:30,height:30}));add(new fabric.Rect({left:90,top:60,width:30,height:30}));});
-      await page.getByRole('button',{name:'Precision',exact:true}).click();
-      const p=page.locator('#v8panel');
-      await p.getByRole('button',{name:'Pilih semua',exact:true}).click();
-      await p.getByRole('button',{name:'Group',exact:true}).click();
-      await page.waitForFunction(()=>c.getActiveObject()?.type==='group');
-      await p.getByRole('button',{name:'Kiri',exact:true}).click();
-      await page.waitForFunction(()=>Math.abs(c.getActiveObject().getBoundingRect(true,true).left)<1);
-      await p.getByRole('button',{name:'Ungroup',exact:true}).click();
-      await page.waitForFunction(()=>c.getActiveObject()?.type==='activeSelection' && c.getObjects().length===2);
-      await screenshot('v8-precision');
-    });
+                await openMenu('editor');
+                await page.waitForFunction(()=>typeof c!=='undefined' && c && !busy && document.querySelector('#v8panel'));
+                await page.evaluate(()=>{c.clear();add(new fabric.Rect({left:20,top:20,width:30,height:30}));add(new fabric.Rect({left:90,top:60,width:30,height:30}));});
+                await page.getByRole('button',{name:'Precision',exact:true}).click();
+                const p=page.locator('#v8panel');
+                await p.getByRole('button',{name:'Pilih semua',exact:true}).click();
+                await p.getByRole('button',{name:'Group',exact:true}).click();
+                await page.waitForFunction(()=>c.getActiveObject()?.type==='group');
+                await p.getByRole('button',{name:'Kiri',exact:true}).click();
+                await page.waitForFunction(()=>Math.abs(c.getActiveObject().getBoundingRect(true,true).left)<1);
+                await p.getByRole('button',{name:'Ungroup',exact:true}).click();
+                await page.waitForFunction(()=>c.getActiveObject()?.type==='activeSelection' && c.getObjects().length===2);
+                await screenshot('v8-precision');
+              });
 
-    await test('V8 snap grid',async()=>{
-      await page.locator('#v8panel').getByRole('button',{name:'Snap: off',exact:true}).click();
-      const ok=await page.evaluate(()=>{c.discardActiveObject();let o=c.getObjects()[0];o.set({left:23,top:37});c.fire('object:moving',{target:o});return o.left===25&&o.top===35;});
-      if(!ok)throw Error('Snap grid mismatch');
-    });
+              await test('V8 snap grid',async()=>{
+                await page.locator('#v8panel').getByRole('button',{name:'Snap: off',exact:true}).click();
+                const ok=await page.evaluate(()=>{c.discardActiveObject();let o=c.getObjects()[0];o.set({left:23,top:37});c.fire('object:moving',{target:o});return o.left===25&&o.top===35;});
+                if(!ok)throw Error('Snap grid mismatch');
+              });
 
-    await test('V8 font and HEX color',async()=>{
-      await page.evaluate(()=>addText());
-      await page.locator('#v8panel select').selectOption('Georgia');
-      await page.locator('#v8panel input[placeholder="#RRGGBB"]').fill('#123456');
-      await page.locator('#v8panel input[placeholder="#RRGGBB"]').press('Tab');
-      await page.waitForFunction(()=>c.getActiveObject()?.fontFamily==='Georgia'&&c.getActiveObject()?.fill==='#123456');
-    });
+              await test('V8 font and HEX color',async()=>{
+                await page.evaluate(()=>addText());
+                await page.locator('#v8panel select').selectOption('Georgia');
+                await page.locator('#v8panel input[placeholder="#RRGGBB"]').fill('#123456');
+                await page.locator('#v8panel input[placeholder="#RRGGBB"]').press('Tab');
+                await page.waitForFunction(()=>c.getActiveObject()?.fontFamily==='Georgia'&&c.getActiveObject()?.fill==='#123456');
+              });
 
-    // MOBILE
+              // MOBILE
 
               await test('Mobile rendering',async()=>{
                 await page.setViewportSize({
